@@ -32,6 +32,27 @@
         </div>
     </div>
 
+    <!-- ==========================================
+         MANDATORY 30-MINUTE BREAK LOCK OVERLAY (2H LIMIT)
+         ========================================== -->
+    <div id="break-lock-overlay" class="break-lock-overlay">
+        <div class="break-lock-card glass-panel">
+            <div class="break-lock-icon">🛑</div>
+            <h2 class="break-lock-title">WAKTU ISTIRAHAT DIPERLUKAN!</h2>
+            <p class="break-lock-desc">
+                Kamu sudah bermain selama 2 jam (120 menit) nonstop! Demi menjaga kesehatan mata dan tubuhmu, permainan dikunci sementara agar kamu berhenti bermain dan beristirahat.
+            </p>
+            <div class="break-lock-timer-box">
+                <span class="break-lock-timer-label">Kamu bisa bermain lagi dalam:</span>
+                <div id="break-lock-countdown" class="break-lock-countdown">30:00</div>
+                <div class="break-lock-progress-track">
+                    <div id="break-lock-progress-fill" class="break-lock-progress-fill" style="width: 100%;"></div>
+                </div>
+            </div>
+            <p class="break-lock-tip">☕ Silakan beristirahat sejenak, minum air putih, dan jauhkan pandangan dari layar.</p>
+        </div>
+    </div>
+
     <!-- Custom In-Game Toast Notifications Container -->
     <div id="toast-container" class="toast-container"></div>
 
@@ -69,6 +90,21 @@
                 </div>
             </div>
         </header>
+
+        <!-- 2-Hour Nonstop Playtime Limit Banner -->
+        <div class="play-limit-banner glass-panel" id="play-limit-banner">
+            <div class="play-limit-info">
+                <span class="play-limit-icon">⏳</span>
+                <div class="play-limit-text">
+                    <h4>Batas Waktu Bermain Nonstop (2 Jam)</h4>
+                    <p id="play-limit-status-text">Sisa waktu bermain sebelum istirahat wajib 30 menit.</p>
+                </div>
+            </div>
+            <div class="play-limit-right">
+                <span id="play-limit-timer-display" class="play-limit-timer">02:00:00</span>
+                <span id="play-limit-badge" class="play-limit-badge">AKTIF</span>
+            </div>
+        </div>
 
         <!-- ==========================================
              VIEW 1: MAIN LOBBY (MENU UTAMA)

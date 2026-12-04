@@ -1784,6 +1784,9 @@
         tebakDiffIndices: { easy: 0, normal: 0, hard: 0, extreme: 0 },
         chestClaimTier: 0,
         lastOnlineClaim: Date.now(),
+        playSessionElapsedSec: 0,
+        lastPlayTickAt: Date.now(),
+        breakLockUntil: 0,
         lastDailyQuizCompleted: 0,
         discoveredWordsId: [],
         discoveredWordsEn: []
@@ -1811,6 +1814,27 @@
         }
         if (!state.lastOnlineClaim || isNaN(state.lastOnlineClaim)) {
             state.lastOnlineClaim = Date.now();
+        }
+        if (state.playSessionElapsedSec === undefined || isNaN(state.playSessionElapsedSec) || state.playSessionElapsedSec < 0) {
+            state.playSessionElapsedSec = 0;
+        }
+        if (!state.lastPlayTickAt || isNaN(state.lastPlayTickAt)) {
+            state.lastPlayTickAt = Date.now();
+        }
+        if (!state.breakLockUntil || isNaN(state.breakLockUntil)) {
+            state.breakLockUntil = 0;
+        }
+
+        // Check mandatory break lock & 30-min offline reset
+        const now = Date.now();
+        if (state.breakLockUntil > 0 && now >= state.breakLockUntil) {
+            state.breakLockUntil = 0;
+            state.playSessionElapsedSec = 0;
+            state.lastPlayTickAt = now;
+        } else if (state.breakLockUntil === 0 && (now - state.lastPlayTickAt) >= (30 * 60 * 1000)) {
+            // Player took at least a 30-minute break while away
+            state.playSessionElapsedSec = 0;
+            state.lastPlayTickAt = now;
         }
 
         // Sanitize corrupted avatar or text from previous session
@@ -2105,34 +2129,31 @@
     }
 
     // ==========================================
-    // 10. ONLINE TIME REWARD CHEST (TIERED PROGRESSION)
+    // 10. ONLINE TIME REWARD CHEST (MAX 5 STAGES) & 2-HOUR PLAY LIMIT
     // ==========================================
     const CHEST_TIERS = [
         { minutes: 5,  gems: 30 },
         { minutes: 10, gems: 50 },
         { minutes: 20, gems: 75 },
         { minutes: 30, gems: 100 },
-        { minutes: 60, gems: 150 },
-        { minutes: 60, gems: 200 },
-        { minutes: 60, gems: 250 },
-        { minutes: 60, gems: 300 }
+        { minutes: 60, gems: 150 }
     ];
 
     function getChestTierConfig(tierIndex) {
         const idx = Math.max(0, parseInt(tierIndex, 10) || 0);
-        if (idx < CHEST_TIERS.length) {
+        if (idx >= CHEST_TIERS.length) {
             return {
-                tierNumber: idx + 1,
-                minutes: CHEST_TIERS[idx].minutes,
-                gems: CHEST_TIERS[idx].gems
+                completedAll: true,
+                tierNumber: CHEST_TIERS.length,
+                minutes: CHEST_TIERS[CHEST_TIERS.length - 1].minutes,
+                gems: CHEST_TIERS[CHEST_TIERS.length - 1].gems
             };
         }
-        // Beyond tier 8, continues with 60 minutes and +50 gems per additional tier
-        const extra = idx - (CHEST_TIERS.length - 1);
         return {
+            completedAll: false,
             tierNumber: idx + 1,
-            minutes: 60,
-            gems: 300 + (extra * 50)
+            minutes: CHEST_TIERS[idx].minutes,
+            gems: CHEST_TIERS[idx].gems
         };
     }
 
@@ -2144,6 +2165,21 @@
         function checkChest() {
             if (!timerDisplay || !claimBtn) return;
             const currentTier = getChestTierConfig(state.chestClaimTier || 0);
+
+            if (currentTier.completedAll) {
+                timerDisplay.textContent = 'SELESAI!';
+                timerDisplay.style.color = 'var(--neon-emerald)';
+                claimBtn.disabled = true;
+                claimBtn.textContent = '5/5 Selesai ✓';
+                if (statusText) {
+                    statusText.textContent = 'Selamat! Semua 5 tahap Peti Hadiah Waktu Bermain sudah diklaim!';
+                }
+                if (typeof updateDailyQuizCardLobbyTimer === 'function') {
+                    updateDailyQuizCardLobbyTimer();
+                }
+                return;
+            }
+
             const claimIntervalSec = currentTier.minutes * 60;
             const elapsed = Math.floor((Date.now() - (state.lastOnlineClaim || Date.now())) / 1000);
             const remaining = Math.max(0, claimIntervalSec - elapsed);
@@ -2154,7 +2190,7 @@
                 claimBtn.disabled = false;
                 claimBtn.textContent = `Klaim +${currentTier.gems} 💎`;
                 if (statusText) {
-                    statusText.textContent = `Hadiah ke-${currentTier.tierNumber} (+${currentTier.gems} Gems) siap diambil! Klik tombol untuk mengklaim.`;
+                    statusText.textContent = `Hadiah ke-${currentTier.tierNumber}/5 (+${currentTier.gems} Gems) siap diambil! Klik tombol untuk mengklaim.`;
                 }
             } else {
                 if (remaining >= 3600) {
@@ -2171,7 +2207,7 @@
                 claimBtn.disabled = true;
                 claimBtn.textContent = `+${currentTier.gems} 💎 (${currentTier.minutes}m)`;
                 if (statusText) {
-                    statusText.textContent = `Hadiah ke-${currentTier.tierNumber}: Main selama ${currentTier.minutes} menit untuk mendapatkan +${currentTier.gems} Gems!`;
+                    statusText.textContent = `Hadiah ke-${currentTier.tierNumber}/5: Main selama ${currentTier.minutes} menit untuk mendapatkan +${currentTier.gems} Gems!`;
                 }
             }
             if (typeof updateDailyQuizCardLobbyTimer === 'function') {
@@ -2181,6 +2217,8 @@
 
         claimBtn.addEventListener('click', () => {
             const currentTier = getChestTierConfig(state.chestClaimTier || 0);
+            if (currentTier.completedAll) return;
+
             const claimedGems = currentTier.gems;
             const claimedTierNum = currentTier.tierNumber;
 
@@ -2191,15 +2229,155 @@
             checkChest();
 
             const nextTier = getChestTierConfig(state.chestClaimTier);
-            CustomUI.alert(
-                `Selamat! Kamu berhasil mengklaim Hadiah ke-${claimedTierNum} sebesar +${claimedGems} Gems! 🎉\n\n🎁 Hadiah Berikutnya (Hadiah ke-${nextTier.tierNumber}):\nMain selama ${nextTier.minutes} menit untuk mendapatkan +${nextTier.gems} Gems!`,
-                'Peti Hadiah Waktu Bermain',
-                '🎁✨'
-            );
+            if (nextTier.completedAll) {
+                CustomUI.alert(
+                    `Selamat! Kamu berhasil mengklaim Hadiah ke-${claimedTierNum} sebesar +${claimedGems} Gems! 🎉\n\n🏆 Semua 5 tahap Peti Hadiah Waktu Bermain telah selesai diklaim!`,
+                    'Semua Hadiah Peti Selesai!',
+                    '🎁🏆'
+                );
+            } else {
+                CustomUI.alert(
+                    `Selamat! Kamu berhasil mengklaim Hadiah ke-${claimedTierNum}/5 sebesar +${claimedGems} Gems! 🎉\n\n🎁 Hadiah Berikutnya (Hadiah ke-${nextTier.tierNumber}/5):\nMain selama ${nextTier.minutes} menit untuk mendapatkan +${nextTier.gems} Gems!`,
+                    'Peti Hadiah Waktu Bermain',
+                    '🎁✨'
+                );
+            }
         });
 
         setInterval(checkChest, 1000);
         checkChest();
+    }
+
+    const PLAY_LIMIT_SECONDS = 2 * 60 * 60; // 120 menit (2 jam nonstop)
+    const BREAK_DURATION_MS = 30 * 60 * 1000; // 30 menit istirahat
+
+    function isBreakLocked() {
+        return Boolean(state.breakLockUntil && state.breakLockUntil > Date.now());
+    }
+
+    function initPlaytimeLimitSystem() {
+        const banner = document.getElementById('play-limit-banner');
+        const timerDisplay = document.getElementById('play-limit-timer-display');
+        const statusText = document.getElementById('play-limit-status-text');
+        const badge = document.getElementById('play-limit-badge');
+        const lockOverlay = document.getElementById('break-lock-overlay');
+        const lockCountdown = document.getElementById('break-lock-countdown');
+        const lockProgressFill = document.getElementById('break-lock-progress-fill');
+
+        let saveTickCounter = 0;
+
+        function formatHMS(totalSec) {
+            const s = Math.max(0, Math.floor(totalSec));
+            const h = String(Math.floor(s / 3600)).padStart(2, '0');
+            const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+            const sec = String(s % 60).padStart(2, '0');
+            return `${h}:${m}:${sec}`;
+        }
+
+        function activateBreakLock(justTriggered) {
+            if (!state.breakLockUntil || state.breakLockUntil <= Date.now()) {
+                state.breakLockUntil = Date.now() + BREAK_DURATION_MS;
+            }
+            state.playSessionElapsedSec = PLAY_LIMIT_SECONDS;
+            state.lastPlayTickAt = Date.now();
+            saveState();
+
+            if (typeof speedrunTimerInterval !== 'undefined' && speedrunTimerInterval) {
+                clearInterval(speedrunTimerInterval);
+                speedrunTimerInterval = null;
+            }
+            if (document.activeElement && typeof document.activeElement.blur === 'function') {
+                document.activeElement.blur();
+            }
+            ['custom-modal-overlay', 'modal-profile', 'modal-tutorial'].forEach(id => {
+                const m = document.getElementById(id);
+                if (m) m.classList.remove('show');
+            });
+
+            if (lockOverlay) lockOverlay.classList.add('active');
+            if (justTriggered) {
+                Sound.playError();
+            }
+        }
+
+        function renderBreakLockUI() {
+            const remMs = Math.max(0, state.breakLockUntil - Date.now());
+            const remSec = Math.ceil(remMs / 1000);
+            const mins = String(Math.floor(remSec / 60)).padStart(2, '0');
+            const secs = String(remSec % 60).padStart(2, '0');
+            if (lockCountdown) lockCountdown.textContent = `${mins}:${secs}`;
+            if (lockProgressFill) {
+                const pct = Math.max(0, Math.min(100, (remMs / BREAK_DURATION_MS) * 100));
+                lockProgressFill.style.width = `${pct}%`;
+            }
+            if (timerDisplay) timerDisplay.textContent = `${mins}:${secs}`;
+            if (badge) badge.textContent = 'ISTIRAHAT';
+            if (statusText) statusText.textContent = `Web dikunci sementara! Tunggu ${mins}:${secs} untuk bermain lagi.`;
+            if (banner) banner.classList.add('urgent');
+        }
+
+        function updatePlayLimit(isTick) {
+            if (isBreakLocked()) {
+                if (lockOverlay && !lockOverlay.classList.contains('active')) {
+                    activateBreakLock(false);
+                }
+                renderBreakLockUI();
+                return;
+            }
+
+            // If lock had expired
+            if (state.breakLockUntil > 0 && Date.now() >= state.breakLockUntil) {
+                state.breakLockUntil = 0;
+                state.playSessionElapsedSec = 0;
+                state.lastPlayTickAt = Date.now();
+                if (lockOverlay) lockOverlay.classList.remove('active');
+                saveState();
+                CustomUI.alert(
+                    'Waktu istirahat 30 menit telah selesai! Selamat bermain kembali dengan semangat baru!',
+                    'Istirahat Selesai',
+                    '✨'
+                );
+            } else if (lockOverlay) {
+                lockOverlay.classList.remove('active');
+            }
+
+            if (isTick) {
+                state.playSessionElapsedSec = Math.min(PLAY_LIMIT_SECONDS, (state.playSessionElapsedSec || 0) + 1);
+                state.lastPlayTickAt = Date.now();
+                saveTickCounter++;
+                if (saveTickCounter >= 5) {
+                    saveTickCounter = 0;
+                    saveState();
+                }
+            }
+
+            const remSec = Math.max(0, PLAY_LIMIT_SECONDS - (state.playSessionElapsedSec || 0));
+            if (timerDisplay) timerDisplay.textContent = formatHMS(remSec);
+
+            if (remSec <= 0) {
+                activateBreakLock(true);
+                renderBreakLockUI();
+                return;
+            }
+
+            if (remSec <= 15 * 60) {
+                if (badge) badge.textContent = 'SEGERA ISTIRAHAT';
+                if (statusText) statusText.textContent = 'Kurang dari 15 menit lagi sebelum istirahat wajib 30 menit!';
+                if (banner) banner.classList.add('urgent');
+            } else {
+                if (badge) badge.textContent = 'AKTIF';
+                if (statusText) statusText.textContent = 'Sisa waktu bermain sebelum istirahat wajib 30 menit.';
+                if (banner) banner.classList.remove('urgent');
+            }
+        }
+
+        window.addEventListener('beforeunload', () => {
+            state.lastPlayTickAt = Date.now();
+            saveState();
+        });
+
+        updatePlayLimit(false);
+        setInterval(() => updatePlayLimit(true), 1000);
     }
 
     // ==========================================
@@ -3900,6 +4078,7 @@
 
     function initKeyboardControls() {
         window.addEventListener('keydown', (e) => {
+            if (isBreakLocked()) return;
             const modalOverlay = document.getElementById('custom-modal-overlay');
             const profileModal = document.getElementById('modal-profile');
             if (modalOverlay && modalOverlay.classList.contains('show')) return;
@@ -4040,6 +4219,7 @@
         initKeyboardControls();
         initAmbientParticles();
         initOnlineRewardTimer();
+        initPlaytimeLimitSystem();
         initBoosters();
         initProfileModal();
         initTutorialModal();
